@@ -1,0 +1,10 @@
+menu "BLE SPP Component Configuration"
+    comment "Configuration options for BLE SPP Component"
+
+    config BLE_SPP_COMPONENT_ENABLE
+        bool "Enable BLE SPP Component"
+        default y
+        help
+            Enable this to include the BLE SPP component in your project.
+
+endmenu
