@@ -11,6 +11,7 @@
 #include <string.h> // Required for memset/memcpy
 
 #include "cmd_system.h"
+#include "cmd_dc_motor.h"
 #include "esp_console.h"
 
 #include "console_settings.h"
@@ -111,6 +112,7 @@ void console_task_code(void *pvParameters) {
 
   // Registering the console utils
   register_system_common();
+  register_dc_motor_commands();
 
   printf("\n"
          "This is an example of ESP-IDF console component.\n"
