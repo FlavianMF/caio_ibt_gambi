@@ -1,6 +1,7 @@
 #include "ble_spp_component.h"
 #include "console_config.h"
 #include "console_manager.h"
+#include "dc_motor_driver.h"
 #include "esp_log.h"
 #include "freertos/task.h"
 #include "sys/fcntl.h"
@@ -31,9 +32,7 @@ static void main_ble_input_handler(const uint8_t *data, uint16_t len) {
 }
 
 void app_main(void) {
-  int i = 0; // Moved initialization here
   // Initialize Console Manager
-
   ESP_ERROR_CHECK(console_manager_init());
   ESP_ERROR_CHECK(console_manager_add_output(ble_spp_console_write_function));
 
@@ -44,17 +43,5 @@ void app_main(void) {
 
   ble_spp_set_input_callback(main_ble_input_handler);
 
-  printf("Hello from main app_main!\n");
-  printf("Hello from main app_main!\n");
-  printf("Hello from main app_main! %d\n", i);
-  printf("Hello from main app_main!\n");
-  printf("Hello from main app_main!\n");
-
-  return;
-
-  while (1) {
-    printf("Test %d\n", i++);
-    ESP_LOGI("MAIN", "TEST LOG");
-    vTaskDelay(pdMS_TO_TICKS(1000));
-  }
+  dc_motor_driver_init();
 }
