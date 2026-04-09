@@ -1,0 +1,10 @@
+menu "RC Receiver Component Configuration"
+    depends on IDF_TARGET_ESP32
+
+    config RC_RECEIVER_ENABLE
+        bool "Enable RC Receiver Component"
+        default y
+        help
+            Enable this to use the RC Receiver component.
+
+endmenu
