@@ -31,6 +31,12 @@ typedef struct {
   ramp_profile_t profile;
 } ramp_config_t;
 
+// MCPWM pin configuration structure
+typedef struct {
+  mcpwm_unit_t unit;
+  mcpwm_timer_t timer;
+} motor_pwm_obj_t;
+
 // Individual motor configuration structure
 typedef struct {
   int16_t current_speed;
@@ -38,14 +44,15 @@ typedef struct {
   int16_t max_speed;
   int16_t direction; // 1 for forward, -1 for backward
   float offset;      // Speed offset/scaling factor
-  // H-bridge pins
-  int in1_pin;
-  int in2_pin;
-  int pwm_pin;
-  mcpwm_unit_t pwm_unit;
-  mcpwm_timer_t pwm_timer;
-  mcpwm_operator_t pwm_operator;
-  mcpwm_io_signals_t pwm_signal;
+  
+  // H-bridge pins (4 pins for 2 motors per side)
+  int a_in1_pin;
+  int a_in2_pin;
+  int b_in1_pin;
+  int b_in2_pin;
+  
+  motor_pwm_obj_t motor_a;
+  motor_pwm_obj_t motor_b;
 } dc_motor_t;
 
 // Main drive configuration structure

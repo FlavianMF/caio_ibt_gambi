@@ -12,14 +12,16 @@
 #include "nvs.h"
 #include "nvs_flash.h"
 
-// TODO: Replace with configurable pins
-#define PWM_LEFT_PIN 9
-#define IN1_LEFT_PIN 10
-#define IN2_LEFT_PIN 11
+// Pins to be used in the robot
+#define MR_A_IN1 27
+#define MR_A_IN2 26
+#define MR_B_IN1 33
+#define MR_B_IN2 19
 
-#define PWM_RIGHT_PIN 12
-#define IN1_RIGHT_PIN 13
-#define IN2_RIGHT_PIN 14
+#define ML_A_IN1 4
+#define ML_A_IN2 16
+#define ML_B_IN1 17
+#define ML_B_IN2 5
 
 #define DC_MOTOR_NVS_MEMORY "dc_motors"
 
@@ -79,30 +81,46 @@ static float ramp_exponential(float current, float target, const void *cfg) {
   return next;
 }
 
-// Function to control an individual DC motor using H-bridge
+// Function to control an individual DC motor side using 4 PWM pins
 static void set_motor_speed(dc_motor_t *motor, int16_t speed) {
   // Speed is assumed to be -100 to 100
   // Positive speed for forward, negative for reverse, 0 for stop
+  float duty = fabsf((float)speed);
 
   if (speed > 0) { // Forward
-    gpio_set_level(motor->in1_pin, 1);
-    gpio_set_level(motor->in2_pin, 0);
-    mcpwm_set_duty(motor->pwm_unit, motor->pwm_timer, motor->pwm_operator,
-                   fabsf((float)speed));
-    mcpwm_set_duty_type(motor->pwm_unit, motor->pwm_timer, motor->pwm_operator,
-                        MCPWM_DUTY_MODE_0); // Set PWM duty mode
-  } else if (speed < 0) {                   // Reverse
-    gpio_set_level(motor->in1_pin, 0);
-    gpio_set_level(motor->in2_pin, 1);
-    mcpwm_set_duty(motor->pwm_unit, motor->pwm_timer, motor->pwm_operator,
-                   fabsf((float)speed));
-    mcpwm_set_duty_type(motor->pwm_unit, motor->pwm_timer, motor->pwm_operator,
-                        MCPWM_DUTY_MODE_0); // Set PWM duty mode
-  } else {                                  // Stop
-    gpio_set_level(motor->in1_pin, 0);
-    gpio_set_level(motor->in2_pin, 0);
-    mcpwm_set_duty(motor->pwm_unit, motor->pwm_timer, motor->pwm_operator, 0);
+    // Motor A
+    mcpwm_set_duty(motor->motor_a.unit, motor->motor_a.timer, MCPWM_OPR_A,
+                   duty);
+    mcpwm_set_duty(motor->motor_a.unit, motor->motor_a.timer, MCPWM_OPR_B, 0);
+    // Motor B
+    mcpwm_set_duty(motor->motor_b.unit, motor->motor_b.timer, MCPWM_OPR_A,
+                   duty);
+    mcpwm_set_duty(motor->motor_b.unit, motor->motor_b.timer, MCPWM_OPR_B, 0);
+  } else if (speed < 0) { // Reverse
+    // Motor A
+    mcpwm_set_duty(motor->motor_a.unit, motor->motor_a.timer, MCPWM_OPR_A, 0);
+    mcpwm_set_duty(motor->motor_a.unit, motor->motor_a.timer, MCPWM_OPR_B,
+                   duty);
+    // Motor B
+    mcpwm_set_duty(motor->motor_b.unit, motor->motor_b.timer, MCPWM_OPR_A, 0);
+    mcpwm_set_duty(motor->motor_b.unit, motor->motor_b.timer, MCPWM_OPR_B,
+                   duty);
+  } else { // Stop
+    mcpwm_set_duty(motor->motor_a.unit, motor->motor_a.timer, MCPWM_OPR_A, 0);
+    mcpwm_set_duty(motor->motor_a.unit, motor->motor_a.timer, MCPWM_OPR_B, 0);
+    mcpwm_set_duty(motor->motor_b.unit, motor->motor_b.timer, MCPWM_OPR_A, 0);
+    mcpwm_set_duty(motor->motor_b.unit, motor->motor_b.timer, MCPWM_OPR_B, 0);
   }
+
+  // Apply duty mode
+  mcpwm_set_duty_type(motor->motor_a.unit, motor->motor_a.timer, MCPWM_OPR_A,
+                      MCPWM_DUTY_MODE_0);
+  mcpwm_set_duty_type(motor->motor_a.unit, motor->motor_a.timer, MCPWM_OPR_B,
+                      MCPWM_DUTY_MODE_0);
+  mcpwm_set_duty_type(motor->motor_b.unit, motor->motor_b.timer, MCPWM_OPR_A,
+                      MCPWM_DUTY_MODE_0);
+  mcpwm_set_duty_type(motor->motor_b.unit, motor->motor_b.timer, MCPWM_OPR_B,
+                      MCPWM_DUTY_MODE_0);
 }
 
 void dc_motor_driver_set_speeds(int16_t left_speed, int16_t right_speed) {
@@ -214,20 +232,7 @@ static void dc_motor_driver_task_code(void *pvParameters) {
 }
 
 void dc_motor_driver_init(void) {
-  ESP_LOGI(TAG, "Initializing DC motor driver...");
-
-  // Configure GPIOs for H-bridge direction control
-  gpio_config_t io_config = {
-      .mode = GPIO_MODE_OUTPUT,
-      .pull_up_en = GPIO_PULLUP_DISABLE,
-      .pull_down_en = GPIO_PULLDOWN_DISABLE,
-      .intr_type = GPIO_INTR_DISABLE,
-  };
-
-  io_config.pin_bit_mask = (1ULL << IN1_LEFT_PIN) | (1ULL << IN2_LEFT_PIN);
-  gpio_config(&io_config);
-  io_config.pin_bit_mask = (1ULL << IN1_RIGHT_PIN) | (1ULL << IN2_RIGHT_PIN);
-  gpio_config(&io_config);
+  ESP_LOGI(TAG, "Initializing DC motor driver with 4-PWM control...");
 
   // MCPWM configuration for PWM generation
   mcpwm_config_t pwm_config = {
@@ -238,41 +243,53 @@ void dc_motor_driver_init(void) {
       .duty_mode = MCPWM_DUTY_MODE_0,
   };
 
-  // Initialize MCPWM for left motor
+  // Initialize MCPWM for Right Motor Side (Unit 0)
   mcpwm_init(MCPWM_UNIT_0, MCPWM_TIMER_0, &pwm_config);
-  mcpwm_gpio_init(MCPWM_UNIT_0, MCPWM0A, PWM_LEFT_PIN);
-  // Initialize MCPWM for right motor
-  mcpwm_init(MCPWM_UNIT_0, MCPWM_TIMER_1,
-             &pwm_config); // Using TIMER1 for right motor
-  mcpwm_gpio_init(MCPWM_UNIT_0, MCPWM1A, PWM_RIGHT_PIN);
+  mcpwm_init(MCPWM_UNIT_0, MCPWM_TIMER_1, &pwm_config);
 
-  // Default configuration for motors
-  dc_drive_config.motors[LEFT_MOTOR_INDEX].current_speed = 0;
-  dc_drive_config.motors[LEFT_MOTOR_INDEX].target_speed = 0;
-  dc_drive_config.motors[LEFT_MOTOR_INDEX].max_speed = 100;
-  dc_drive_config.motors[LEFT_MOTOR_INDEX].direction = 1; // Default forward
-  dc_drive_config.motors[LEFT_MOTOR_INDEX].offset = 1.0;
-  dc_drive_config.motors[LEFT_MOTOR_INDEX].in1_pin = IN1_LEFT_PIN;
-  dc_drive_config.motors[LEFT_MOTOR_INDEX].in2_pin = IN2_LEFT_PIN;
-  dc_drive_config.motors[LEFT_MOTOR_INDEX].pwm_pin = PWM_LEFT_PIN;
-  dc_drive_config.motors[LEFT_MOTOR_INDEX].pwm_unit = MCPWM_UNIT_0;
-  dc_drive_config.motors[LEFT_MOTOR_INDEX].pwm_timer = MCPWM_TIMER_0;
-  dc_drive_config.motors[LEFT_MOTOR_INDEX].pwm_operator = MCPWM_OPR_A;
-  dc_drive_config.motors[LEFT_MOTOR_INDEX].pwm_signal = MCPWM0A;
+  mcpwm_gpio_init(MCPWM_UNIT_0, MCPWM0A, MR_A_IN1);
+  mcpwm_gpio_init(MCPWM_UNIT_0, MCPWM0B, MR_A_IN2);
+  mcpwm_gpio_init(MCPWM_UNIT_0, MCPWM1A, MR_B_IN1);
+  mcpwm_gpio_init(MCPWM_UNIT_0, MCPWM1B, MR_B_IN2);
 
+  // Initialize MCPWM for Left Motor Side (Unit 1)
+  mcpwm_init(MCPWM_UNIT_1, MCPWM_TIMER_0, &pwm_config);
+  mcpwm_init(MCPWM_UNIT_1, MCPWM_TIMER_1, &pwm_config);
+
+  mcpwm_gpio_init(MCPWM_UNIT_1, MCPWM0A, ML_A_IN1);
+  mcpwm_gpio_init(MCPWM_UNIT_1, MCPWM0B, ML_A_IN2);
+  mcpwm_gpio_init(MCPWM_UNIT_1, MCPWM1A, ML_B_IN1);
+  mcpwm_gpio_init(MCPWM_UNIT_1, MCPWM1B, ML_B_IN2);
+
+  // Default configuration for Right Side
   dc_drive_config.motors[RIGHT_MOTOR_INDEX].current_speed = 0;
   dc_drive_config.motors[RIGHT_MOTOR_INDEX].target_speed = 0;
   dc_drive_config.motors[RIGHT_MOTOR_INDEX].max_speed = 100;
   dc_drive_config.motors[RIGHT_MOTOR_INDEX].direction = 1; // Default forward
   dc_drive_config.motors[RIGHT_MOTOR_INDEX].offset = 1.0;
-  dc_drive_config.motors[RIGHT_MOTOR_INDEX].in1_pin = IN1_RIGHT_PIN;
-  dc_drive_config.motors[RIGHT_MOTOR_INDEX].in2_pin = IN2_RIGHT_PIN;
-  dc_drive_config.motors[RIGHT_MOTOR_INDEX].pwm_pin = PWM_RIGHT_PIN;
-  dc_drive_config.motors[RIGHT_MOTOR_INDEX].pwm_unit = MCPWM_UNIT_0;
-  dc_drive_config.motors[RIGHT_MOTOR_INDEX].pwm_timer = MCPWM_TIMER_1;
-  dc_drive_config.motors[RIGHT_MOTOR_INDEX].pwm_operator =
-      MCPWM_OPR_A; // Note: MCPWM1A maps to OPR_A of TIMER1
-  dc_drive_config.motors[RIGHT_MOTOR_INDEX].pwm_signal = MCPWM1A;
+  dc_drive_config.motors[RIGHT_MOTOR_INDEX].a_in1_pin = MR_A_IN1;
+  dc_drive_config.motors[RIGHT_MOTOR_INDEX].a_in2_pin = MR_A_IN2;
+  dc_drive_config.motors[RIGHT_MOTOR_INDEX].b_in1_pin = MR_B_IN1;
+  dc_drive_config.motors[RIGHT_MOTOR_INDEX].b_in2_pin = MR_B_IN2;
+  dc_drive_config.motors[RIGHT_MOTOR_INDEX].motor_a.unit = MCPWM_UNIT_0;
+  dc_drive_config.motors[RIGHT_MOTOR_INDEX].motor_a.timer = MCPWM_TIMER_0;
+  dc_drive_config.motors[RIGHT_MOTOR_INDEX].motor_b.unit = MCPWM_UNIT_0;
+  dc_drive_config.motors[RIGHT_MOTOR_INDEX].motor_b.timer = MCPWM_TIMER_1;
+
+  // Default configuration for Left Side
+  dc_drive_config.motors[LEFT_MOTOR_INDEX].current_speed = 0;
+  dc_drive_config.motors[LEFT_MOTOR_INDEX].target_speed = 0;
+  dc_drive_config.motors[LEFT_MOTOR_INDEX].max_speed = 100;
+  dc_drive_config.motors[LEFT_MOTOR_INDEX].direction = 1; // Default forward
+  dc_drive_config.motors[LEFT_MOTOR_INDEX].offset = 1.0;
+  dc_drive_config.motors[LEFT_MOTOR_INDEX].a_in1_pin = ML_A_IN1;
+  dc_drive_config.motors[LEFT_MOTOR_INDEX].a_in2_pin = ML_A_IN2;
+  dc_drive_config.motors[LEFT_MOTOR_INDEX].b_in1_pin = ML_B_IN1;
+  dc_drive_config.motors[LEFT_MOTOR_INDEX].b_in2_pin = ML_B_IN2;
+  dc_drive_config.motors[LEFT_MOTOR_INDEX].motor_a.unit = MCPWM_UNIT_1;
+  dc_drive_config.motors[LEFT_MOTOR_INDEX].motor_a.timer = MCPWM_TIMER_0;
+  dc_drive_config.motors[LEFT_MOTOR_INDEX].motor_b.unit = MCPWM_UNIT_1;
+  dc_drive_config.motors[LEFT_MOTOR_INDEX].motor_b.timer = MCPWM_TIMER_1;
 
   // Default ramp configuration
   dc_drive_config.ramp_config.max_accel =
