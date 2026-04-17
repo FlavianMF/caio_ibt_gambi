@@ -35,6 +35,12 @@ static struct {
 } motor_break_args;
 
 static struct {
+  struct arg_lit *enable;
+  struct arg_lit *disable;
+  struct arg_end *end;
+} motor_mix_args;
+
+static struct {
   struct arg_int *linear;
   struct arg_int *angular;
   struct arg_end *end;
@@ -47,19 +53,41 @@ static int motor_status_command(int argc, char **argv) {
   int max_accel;
   int16_t left_dir, right_dir;
   bool break_on_stop;
+  bool mixing_enabled;
 
   dc_motor_get_exponential_factor(&exp_factor);
   max_accel = dc_motor_get_max_accel();
   dc_motor_get_motor_direction(LEFT_MOTOR_INDEX, &left_dir);
   dc_motor_get_motor_direction(RIGHT_MOTOR_INDEX, &right_dir);
   break_on_stop = dc_motor_get_break_on_stop();
+  mixing_enabled = dc_motor_get_mixing_enable();
 
-  printf("DC Motor Driver Status:");
-  printf("  Exponential Factor: %.3f", exp_factor);
-  printf("  Max Acceleration/Deceleration: %d", max_accel);
-  printf("  Left Motor Direction: %d", left_dir);
-  printf("  Right Motor Direction: %d", right_dir);
+  printf("DC Motor Driver Status:\n");
+  printf("  Exponential Factor: %.3f\n", exp_factor);
+  printf("  Max Acceleration/Deceleration: %d\n", max_accel);
+  printf("  Left Motor Direction: %d\n", left_dir);
+  printf("  Right Motor Direction: %d\n", right_dir);
   printf("  Break on Stop: %s\n", break_on_stop ? "Enabled" : "Disabled");
+  printf("  Signal Mixing: %s\n", mixing_enabled ? "Enabled" : "Disabled");
+  return 0;
+}
+
+static int motor_mix_command(int argc, char **argv) {
+  int nerrors = arg_parse(argc, argv, (void **)&motor_mix_args);
+  if (nerrors != 0) {
+    arg_print_errors(stderr, motor_mix_args.end, argv[0]);
+    return 1;
+  }
+  if (motor_mix_args.enable->count) {
+    dc_motor_set_mixing_enable(true);
+    ESP_LOGI(TAG, "Signal mixing enabled");
+  } else if (motor_mix_args.disable->count) {
+    dc_motor_set_mixing_enable(false);
+    ESP_LOGI(TAG, "Signal mixing disabled");
+  } else {
+    ESP_LOGE(TAG, "Missing enable/disable argument for signal mixing.");
+    return 1;
+  }
   return 0;
 }
 
@@ -233,6 +261,16 @@ void register_dc_motor_commands(void) {
                                        .func = &motor_break_command,
                                        .argtable = &motor_break_args};
   ESP_ERROR_CHECK(esp_console_cmd_register(&break_cmd));
+
+  motor_mix_args.enable = arg_lit0(NULL, "enable", "Enable signal mixing (tank drive)");
+  motor_mix_args.disable = arg_lit0(NULL, "disable", "Disable signal mixing (linear drive)");
+  motor_mix_args.end = arg_end(20);
+  const esp_console_cmd_t mix_cmd = {.command = "motor_mix",
+                                     .help = "Configure RC signal mixing behavior",
+                                     .hint = NULL,
+                                     .func = &motor_mix_command,
+                                     .argtable = &motor_mix_args};
+  ESP_ERROR_CHECK(esp_console_cmd_register(&mix_cmd));
 
   const esp_console_cmd_t status_cmd = {.command = "motor_status",
                                         .help =

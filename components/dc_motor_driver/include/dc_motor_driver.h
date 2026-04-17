@@ -64,6 +64,7 @@ typedef struct {
   bool debug_drive;
   float wheel_diameter;
   float wheel_distance;
+  bool mixing_enable;
 } dc_motor_driver_config_t;
 
 // Function prototypes
@@ -83,6 +84,9 @@ void dc_motor_get_motor_direction(int16_t motor_index,
 
 void dc_motor_set_break_on_stop(bool enable);
 bool dc_motor_get_break_on_stop(void);
+
+void dc_motor_set_mixing_enable(bool enable);
+bool dc_motor_get_mixing_enable(void);
 
 void dc_motor_forward(void);
 void dc_motor_backward(void);

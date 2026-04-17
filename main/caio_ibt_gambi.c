@@ -100,12 +100,18 @@ void motor_control_task(void *pvParameters) {
       steering_val = 0;
     }
 
-    // Signal mixing for tank drive
-    // Left wheel speed decreases with right steering, increases with left
-    // steering Right wheel speed decreases with left steering, increases with
-    // right steering
-    left_motor_speed = throttle_val + steering_val;
-    right_motor_speed = throttle_val - steering_val;
+    // Signal mixing for tank drive or direct throttle
+    if (dc_motor_get_mixing_enable()) {
+      // Tank drive mixing:
+      // Left wheel speed decreases with right steering, increases with left steering
+      // Right wheel speed decreases with left steering, increases with right steering
+      left_motor_speed = throttle_val + steering_val;
+      right_motor_speed = throttle_val - steering_val;
+    } else {
+      // Mixing disabled: Both motors follow throttle directly, steering ignored
+      left_motor_speed = throttle_val;
+      right_motor_speed = throttle_val;
+    }
 
     // Clamp motor speeds to the valid range
     left_motor_speed =

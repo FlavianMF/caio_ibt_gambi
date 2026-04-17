@@ -322,6 +322,7 @@ void dc_motor_driver_init(void) {
 
   dc_drive_config.break_on_stop = false;
   dc_drive_config.debug_drive = false;
+  dc_drive_config.mixing_enable = true;
 
   // NVS initialization and loading (simplified for DC motors)
   nvs_handle_t nvs_handle;
@@ -357,6 +358,13 @@ void dc_motor_driver_init(void) {
     if (nvs_get_blob(nvs_handle, "rt_mt_dir", &stored_dir, &required_size) ==
         ESP_OK) {
       dc_drive_config.motors[RIGHT_MOTOR_INDEX].direction = stored_dir;
+    }
+
+    uint8_t stored_mix;
+    required_size = sizeof(stored_mix);
+    if (nvs_get_blob(nvs_handle, "mix_en", &stored_mix, &required_size) ==
+        ESP_OK) {
+      dc_drive_config.mixing_enable = (bool)stored_mix;
     }
 
     nvs_close(nvs_handle);
@@ -519,6 +527,25 @@ void dc_motor_set_break_on_stop(bool enable) {
 }
 
 bool dc_motor_get_break_on_stop(void) { return dc_drive_config.break_on_stop; }
+
+void dc_motor_set_mixing_enable(bool enable) {
+  dc_drive_config.mixing_enable = enable;
+
+  nvs_handle_t nvs_handle;
+  esp_err_t err = nvs_open(DC_MOTOR_NVS_MEMORY, NVS_READWRITE, &nvs_handle);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "Error in opening NVS: %s", esp_err_to_name(err));
+    return;
+  }
+  uint8_t stored_mix = (uint8_t)enable;
+  err = nvs_set_blob(nvs_handle, "mix_en", &stored_mix, sizeof(stored_mix));
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "Error in setting NVS: %s", esp_err_to_name(err));
+  }
+  nvs_close(nvs_handle);
+}
+
+bool dc_motor_get_mixing_enable(void) { return dc_drive_config.mixing_enable; }
 
 void dc_motor_forward() {
   dc_motor_driver_cinematic(
