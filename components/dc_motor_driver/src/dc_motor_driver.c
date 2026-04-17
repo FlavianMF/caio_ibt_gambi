@@ -13,15 +13,15 @@
 #include "nvs_flash.h"
 
 // Pins to be used in the robot
-#define MR_A_IN1 27
-#define MR_A_IN2 26
-#define MR_B_IN1 33
-#define MR_B_IN2 19
+#define MR_A_IN1 4  // EN pin
+#define MR_A_IN2 16 // PWM Forward
+#define MR_B_IN1 17 // EN pin
+#define MR_B_IN2 5  // PWM Backward
 
-#define ML_A_IN1 4
-#define ML_A_IN2 16
-#define ML_B_IN1 17
-#define ML_B_IN2 5
+#define ML_A_IN1 27 // PWM Forward
+#define ML_A_IN2 26 // EN pin
+#define ML_C_IN1 32 // EN pin
+#define ML_C_IN2 19 // PWM Backward (shared with MR_B_IN2 in prompt)
 
 #define DC_MOTOR_NVS_MEMORY "dc_motors"
 
@@ -81,38 +81,54 @@ static float ramp_exponential(float current, float target, const void *cfg) {
   return next;
 }
 
-// Function to control an individual DC motor side using 4 PWM pins
+// Function to control an individual DC motor side using 2-PWM and 2-EN logic
 static void set_motor_speed(dc_motor_t *motor, int16_t speed) {
-  // Speed is assumed to be -100 to 100
-  // Positive speed for forward, negative for reverse, 0 for stop
+  // Logic for IBT-2 / BTS7960 style drivers:
+  // - Forward: EN_F=HIGH, EN_B=HIGH, PWM_F=duty, PWM_B=0
+  // - Backward: EN_F=HIGH, EN_B=HIGH, PWM_F=0, PWM_B=duty
+  // - Stop: EN_F=LOW, EN_B=LOW, PWM_F=0, PWM_B=0
+
   float duty = fabsf((float)speed);
 
   if (speed > 0) { // Forward
-    // Motor A
+    // Enable both halves of the bridge
     mcpwm_set_duty(motor->motor_a.unit, motor->motor_a.timer, MCPWM_OPR_A,
-                   duty);
-    mcpwm_set_duty(motor->motor_a.unit, motor->motor_a.timer, MCPWM_OPR_B, 0);
-    // Motor B
+                   100.0f); // EN_A High
     mcpwm_set_duty(motor->motor_b.unit, motor->motor_b.timer, MCPWM_OPR_A,
-                   duty);
-    mcpwm_set_duty(motor->motor_b.unit, motor->motor_b.timer, MCPWM_OPR_B, 0);
-  } else if (speed < 0) { // Reverse
-    // Motor A
-    mcpwm_set_duty(motor->motor_a.unit, motor->motor_a.timer, MCPWM_OPR_A, 0);
+                   100.0f); // EN_B High
+
+    // Set Forward PWM (Motor A OPR_B), disable Backward PWM (Motor B OPR_B)
     mcpwm_set_duty(motor->motor_a.unit, motor->motor_a.timer, MCPWM_OPR_B,
                    duty);
-    // Motor B
-    mcpwm_set_duty(motor->motor_b.unit, motor->motor_b.timer, MCPWM_OPR_A, 0);
+    mcpwm_set_duty(motor->motor_b.unit, motor->motor_b.timer, MCPWM_OPR_B,
+                   0.0f);
+  } else if (speed < 0) { // Backward
+    // Enable both halves of the bridge
+    mcpwm_set_duty(motor->motor_a.unit, motor->motor_a.timer, MCPWM_OPR_A,
+                   100.0f); // EN_A High
+    mcpwm_set_duty(motor->motor_b.unit, motor->motor_b.timer, MCPWM_OPR_A,
+                   100.0f); // EN_B High
+
+    // Disable Forward PWM, set Backward PWM
+    mcpwm_set_duty(motor->motor_a.unit, motor->motor_a.timer, MCPWM_OPR_B,
+                   0.0f);
     mcpwm_set_duty(motor->motor_b.unit, motor->motor_b.timer, MCPWM_OPR_B,
                    duty);
   } else { // Stop
-    mcpwm_set_duty(motor->motor_a.unit, motor->motor_a.timer, MCPWM_OPR_A, 0);
-    mcpwm_set_duty(motor->motor_a.unit, motor->motor_a.timer, MCPWM_OPR_B, 0);
-    mcpwm_set_duty(motor->motor_b.unit, motor->motor_b.timer, MCPWM_OPR_A, 0);
-    mcpwm_set_duty(motor->motor_b.unit, motor->motor_b.timer, MCPWM_OPR_B, 0);
+    // Disable both EN pins
+    mcpwm_set_duty(motor->motor_a.unit, motor->motor_a.timer, MCPWM_OPR_A,
+                   0.0f);
+    mcpwm_set_duty(motor->motor_b.unit, motor->motor_b.timer, MCPWM_OPR_A,
+                   0.0f);
+
+    // Set both PWMs to 0
+    mcpwm_set_duty(motor->motor_a.unit, motor->motor_a.timer, MCPWM_OPR_B,
+                   0.0f);
+    mcpwm_set_duty(motor->motor_b.unit, motor->motor_b.timer, MCPWM_OPR_B,
+                   0.0f);
   }
 
-  // Apply duty mode
+  // Apply duty mode to all channels
   mcpwm_set_duty_type(motor->motor_a.unit, motor->motor_a.timer, MCPWM_OPR_A,
                       MCPWM_DUTY_MODE_0);
   mcpwm_set_duty_type(motor->motor_a.unit, motor->motor_a.timer, MCPWM_OPR_B,
@@ -232,7 +248,8 @@ static void dc_motor_driver_task_code(void *pvParameters) {
 }
 
 void dc_motor_driver_init(void) {
-  ESP_LOGI(TAG, "Initializing DC motor driver with 4-PWM control...");
+  ESP_LOGI(TAG,
+           "Initializing DC motor driver with 4-PWM control (EN/PWM logic)...");
 
   // MCPWM configuration for PWM generation
   mcpwm_config_t pwm_config = {
@@ -247,19 +264,21 @@ void dc_motor_driver_init(void) {
   mcpwm_init(MCPWM_UNIT_0, MCPWM_TIMER_0, &pwm_config);
   mcpwm_init(MCPWM_UNIT_0, MCPWM_TIMER_1, &pwm_config);
 
-  mcpwm_gpio_init(MCPWM_UNIT_0, MCPWM0A, MR_A_IN1);
-  mcpwm_gpio_init(MCPWM_UNIT_0, MCPWM0B, MR_A_IN2);
-  mcpwm_gpio_init(MCPWM_UNIT_0, MCPWM1A, MR_B_IN1);
-  mcpwm_gpio_init(MCPWM_UNIT_0, MCPWM1B, MR_B_IN2);
+  // Mapping for Right Side: OPR_A = EN, OPR_B = PWM
+  mcpwm_gpio_init(MCPWM_UNIT_0, MCPWM0A, MR_A_IN1); // EN F
+  mcpwm_gpio_init(MCPWM_UNIT_0, MCPWM0B, MR_A_IN2); // PWM F
+  mcpwm_gpio_init(MCPWM_UNIT_0, MCPWM1A, MR_B_IN1); // EN B
+  mcpwm_gpio_init(MCPWM_UNIT_0, MCPWM1B, MR_B_IN2); // PWM B
 
   // Initialize MCPWM for Left Motor Side (Unit 1)
   mcpwm_init(MCPWM_UNIT_1, MCPWM_TIMER_0, &pwm_config);
   mcpwm_init(MCPWM_UNIT_1, MCPWM_TIMER_1, &pwm_config);
 
-  mcpwm_gpio_init(MCPWM_UNIT_1, MCPWM0A, ML_A_IN1);
-  mcpwm_gpio_init(MCPWM_UNIT_1, MCPWM0B, ML_A_IN2);
-  mcpwm_gpio_init(MCPWM_UNIT_1, MCPWM1A, ML_B_IN1);
-  mcpwm_gpio_init(MCPWM_UNIT_1, MCPWM1B, ML_B_IN2);
+  // Mapping for Left Side: Normalized so OPR_A = EN, OPR_B = PWM
+  mcpwm_gpio_init(MCPWM_UNIT_1, MCPWM0A, ML_A_IN2); // EN F
+  mcpwm_gpio_init(MCPWM_UNIT_1, MCPWM0B, ML_A_IN1); // PWM F
+  mcpwm_gpio_init(MCPWM_UNIT_1, MCPWM1A, ML_C_IN1); // EN B
+  mcpwm_gpio_init(MCPWM_UNIT_1, MCPWM1B, ML_C_IN2); // PWM B
 
   // Default configuration for Right Side
   dc_drive_config.motors[RIGHT_MOTOR_INDEX].current_speed = 0;
@@ -284,8 +303,8 @@ void dc_motor_driver_init(void) {
   dc_drive_config.motors[LEFT_MOTOR_INDEX].offset = 1.0;
   dc_drive_config.motors[LEFT_MOTOR_INDEX].a_in1_pin = ML_A_IN1;
   dc_drive_config.motors[LEFT_MOTOR_INDEX].a_in2_pin = ML_A_IN2;
-  dc_drive_config.motors[LEFT_MOTOR_INDEX].b_in1_pin = ML_B_IN1;
-  dc_drive_config.motors[LEFT_MOTOR_INDEX].b_in2_pin = ML_B_IN2;
+  dc_drive_config.motors[LEFT_MOTOR_INDEX].b_in1_pin = ML_C_IN1;
+  dc_drive_config.motors[LEFT_MOTOR_INDEX].b_in2_pin = ML_C_IN2;
   dc_drive_config.motors[LEFT_MOTOR_INDEX].motor_a.unit = MCPWM_UNIT_1;
   dc_drive_config.motors[LEFT_MOTOR_INDEX].motor_a.timer = MCPWM_TIMER_0;
   dc_drive_config.motors[LEFT_MOTOR_INDEX].motor_b.unit = MCPWM_UNIT_1;
